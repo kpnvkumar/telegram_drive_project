@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+
+{% block title %}{{ preview.name|default:"File preview" }} · Telegram Drive{% endblock %}
+
+{% block content %}
+<div class="card" style="max-width:560px;">
+    <h2>{{ preview.name|default:"File preview" }}</h2>
+    <dl class="meta-list">
+        <div><dt>Size</dt><dd class="numeric">{{ preview.size|filesizeformat }}</dd></div>
+        {% if preview.mime_type %}
+        <div><dt>Type</dt><dd>{{ preview.mime_type }}</dd></div>
+        {% endif %}
+    </dl>
+
+    {% if preview.error %}
+    <div class="alert alert-warning" role="alert">{{ preview.error }}</div>
+    {% else %}
+    <p class="muted">This file type can’t be previewed here. Download it to view it.</p>
+    {% endif %}
+
+    <div class="button-row">
+        <a href="{% url 'files:download' message_id %}" class="btn btn-primary btn-primary-auto">Download</a>
+        <a href="{% url 'files:list' %}" class="btn btn-secondary btn-primary-auto">Back to files</a>
+    </div>
+</div>
+{% endblock %}

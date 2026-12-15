@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+
+{% block title %}{{ file_name }} · Telegram Drive{% endblock %}
+
+{% block content %}
+<div class="card">
+    <h2>{{ file_name }}</h2>
+    <p class="subtitle">End-to-end encrypted file. Enter its passphrase to decrypt it here in your browser — the server never sees the passphrase or the plain file.</p>
+
+    <div class="field" style="max-width:360px;">
+        <label for="e2e-passphrase">Encryption passphrase</label>
+        <input id="e2e-passphrase" type="password" autocomplete="current-password">
+    </div>
+    <button type="button" class="btn btn-primary btn-primary-auto" id="unlock-btn">Unlock preview</button>
+    <div class="loading-bar" id="e2e-loading" hidden style="margin-top:14px;"></div>
+    <p class="small muted" id="e2e-status" role="alert"></p>
+
+    <div id="preview-target" style="margin-top:18px;"></div>
+
+    <div class="button-row">
+        <a href="{% url 'files:list' %}" class="btn btn-secondary btn-primary-auto">Back to files</a>
+    </div>
+</div>
+
+<script>
+    const ENC_META = {{ enc_meta_json|safe }};
+    const RAW_URL = '{{ raw_url }}';
+    const MIME = '{{ mime_type|escapejs }}';
+    const FILE_NAME = '{{ file_name|escapejs }}';
+
+    function b64ToBuffer(s) {
+        const bin = atob(s);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return bytes.buffer;
+    }
+
+    async function unlock() {
+        const status = document.getElementById('e2e-status');
+        const pass = document.getElementById('e2e-passphrase').value;
+        const target = document.getElementById('preview-target');
+        const loadingBar = document.getElementById('e2e-loading');
+        const unlockBtn = document.getElementById('unlock-btn');
+        loadingBar.hidden = false;
+        unlockBtn.disabled = true;
+        try {
+            status.innerHTML = '<span class="spinner"></span>Decrypting in your browser…';
+            const resp = await fetch(RAW_URL);
+            if (!resp.ok) { throw new Error('download failed'); }
+            const cipher = await resp.arrayBuffer();
+            let key;
+            if (ENC_META.e2e === 2) {
+                const masterB64 = localStorage.getItem('drive_master_key') || '';
+                if (!masterB64) { throw new Error('master key locked; sign in again'); }
+                const masterKey = await crypto.subtle.importKey('raw', b64ToBuffer(masterB64), 'AES-GCM', false, ['decrypt']);
+                const fileKeyRaw = await crypto.subtle.decrypt(
+                    { name: 'AES-GCM', iv: b64ToBuffer(ENC_META.wrap_nonce) }, masterKey, b64ToBuffer(ENC_META.wrapped_key));
+                key = await crypto.subtle.importKey('raw', fileKeyRaw, 'AES-GCM', false, ['decrypt']);
+            } else {
+                const keyMat = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']);
+                key = await crypto.subtle.deriveKey(
+                    { name: 'PBKDF2', salt: b64ToBuffer(ENC_META.salt), iterations: ENC_META.iters || 200000, hash: 'SHA-256' },
+                    keyMat, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+            }
+            const plain = await crypto.subtle.decrypt(
+                { name: 'AES-GCM', iv: b64ToBuffer(ENC_META.nonce) }, key, cipher);
+            const blob = new Blob([plain], { type: MIME });
+            const url = URL.createObjectURL(blob);
+            target.innerHTML = '';
+            if (MIME.startsWith('image/')) {
+                const img = document.createElement('img');
+                img.src = url; img.style.maxWidth = '100%';
+                target.appendChild(img);
+            } else if (MIME === 'application/pdf') {
+                const frame = document.createElement('iframe');
+                frame.src = url; frame.style.width = '100%'; frame.style.height = '75vh';
+                target.appendChild(frame);
+            } else if (MIME.startsWith('video/') || MIME.startsWith('audio/')) {
+                const media = document.createElement(MIME.startsWith('video/') ? 'video' : 'audio');
+                media.src = url; media.controls = true; media.style.maxWidth = '100%';
+                target.appendChild(media);
+            } else if (MIME.startsWith('text/') || /\.(txt|md|py|json|xml|csv|log|ya?ml|html?|css|js)$/i.test(FILE_NAME)) {
+                const pre = document.createElement('pre');
+                pre.className = 'pre-box';
+                pre.textContent = new TextDecoder().decode(plain);
+                target.appendChild(pre);
+            } else {
+                const a = document.createElement('a');
+                a.href = url; a.download = FILE_NAME; a.textContent = 'Download decrypted file';
+                a.className = 'btn btn-primary btn-primary-auto';
+                target.appendChild(a);
+            }
+            status.textContent = '';
+        } catch (e) {
+            status.textContent = 'Wrong passphrase or decryption failed.';
+        } finally {
+            loadingBar.hidden = true;
+            unlockBtn.disabled = false;
+        }
+    }
+    document.getElementById('unlock-btn').addEventListener('click', unlock);
+</script>
+{% endblock %}

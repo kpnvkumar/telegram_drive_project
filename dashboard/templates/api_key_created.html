@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+
+{% block title %}API key created · Telegram Drive{% endblock %}
+
+{% block content %}
+<div class="auth-wrap">
+    <div class="card">
+        <h2>API key created</h2>
+        <div class="alert alert-warning" role="alert">
+            Copy this key now — it will not be shown again. Only its hash is stored.
+        </div>
+        <div class="pre-box" style="word-break:break-all;">{{ api_key }}</div>
+        <div class="button-row">
+            <a href="{% url 'files:list' %}" class="btn btn-primary btn-primary-auto">Done</a>
+        </div>
+    </div>
+</div>
+{% endblock %}

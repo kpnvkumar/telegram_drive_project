@@ -1,18 +1,15 @@
-# accounts/otp.py
-import pyotp
+import secrets
 
-def generate_otp_secret():
-    """Generates a new random base32 secret for TOTP."""
-    return pyotp.random_base32()
+from django.contrib.auth.hashers import check_password, make_password
 
-def generate_otp(secret):
-    """Generates a TOTP code for the given secret."""
-    return pyotp.TOTP(secret).now()
 
-def verify_otp(secret, user_input):
-    """
-    Verifies a user-submitted OTP.
-    A valid_window of 1 allows for a 30-second tolerance on either side,
-    which is usually sufficient to account for clock drift.
-    """
-    return pyotp.TOTP(secret).verify(user_input, valid_window=1)
+def generate_otp():
+    return f"{secrets.randbelow(1_000_000):06d}"
+
+
+def hash_otp(otp):
+    return make_password(otp)
+
+
+def verify_otp(otp_hash, user_input):
+    return check_password(user_input, otp_hash)

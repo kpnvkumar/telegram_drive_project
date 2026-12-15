@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+
+{% block title %}Confirm download · Telegram Drive{% endblock %}
+
+{% block content %}
+<div class="auth-wrap">
+    <div class="card">
+        <h2>Confirm download</h2>
+        <p class="subtitle">Downloads are protected by a one-time code sent to your account email.</p>
+
+        {% if error %}
+        <div class="alert alert-error" role="alert">{{ error }}</div>
+        {% endif %}
+
+        <form method="post">
+            {% csrf_token %}
+            <button type="submit" name="action" value="send" class="btn btn-secondary">
+                {% if code_sent %}Resend code{% else %}Send code to my email{% endif %}
+            </button>
+        </form>
+
+        {% if code_sent %}
+        <hr class="divider">
+        <form method="post" id="verify-form">
+            {% csrf_token %}
+            {% if e2e %}
+            <div class="field">
+                <label for="e2e-passphrase">Encryption passphrase</label>
+                <input id="e2e-passphrase" type="password" autocomplete="current-password"
+                       placeholder="Decryption happens in your browser">
+                <p class="small muted">This passphrase is never sent to the server.</p>
+            </div>
+            {% elif encrypted %}
+            <div class="field">
+                <label for="password">File password</label>
+                <input id="password" type="password" name="password" autocomplete="current-password"
+                       placeholder="Password set at upload">
+            </div>
+            {% endif %}
+            <div class="field">
+                <label for="otp">Verification code</label>
+                <input id="otp" type="text" name="otp" class="otp-input" maxlength="6"
+                       inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" required
+                       placeholder="000000">
+            </div>
+            <button type="submit" class="btn btn-primary">Verify and download</button>
+        </form>
+        {% endif %}
+    </div>
+    <p class="auth-footnote"><a href="{% url 'files:list' %}">Back to your files</a></p>
+</div>
+<script>
+    const vf = document.getElementById('verify-form');
+    if (vf) {
+        vf.addEventListener('submit', function () {
+            const btn = vf.querySelector('button[type="submit"]');
+            if (btn) { btn.disabled = true; btn.textContent = 'Verifying…'; }
+        });
+    }
+</script>
+{% if e2e %}
+<script>
+    document.getElementById('verify-form').addEventListener('submit', function () {
+        const pass = document.getElementById('e2e-passphrase');
+        // Keep the passphrase in this tab only; it is never submitted.
+        sessionStorage.setItem('e2e_pass_{{ message_id }}', pass ? pass.value : '');
+    });
+</script>
+{% endif %}
+{% endblock %}

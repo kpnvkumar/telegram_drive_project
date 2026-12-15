@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+
+{% block title %}Downloading · Telegram Drive{% endblock %}
+
+{% block content %}
+<div class="auth-wrap">
+    <div class="card" style="text-align:center;">
+        <h2>Downloading {{ file_name }}</h2>
+        <p class="subtitle" id="dl-status"><span class="spinner"></span>Your download has started. Returning to your files…</p>
+        <div class="loading-bar" id="dl-bar" style="margin: 14px 0;"></div>
+        <div class="button-row" style="justify-content:center;">
+            <a id="download-link" href="{{ download_url }}" class="btn btn-primary btn-primary-auto">Download again</a>
+            <a href="{% url 'files:list' %}" class="btn btn-secondary btn-primary-auto">Back to files</a>
+        </div>
+    </div>
+</div>
+
+{% if e2e %}
+<script>
+    const ENC_META = {{ e2e_meta_json|safe }};
+    const MESSAGE_ID = {{ message_id }};
+    function b64ToBuffer(s) {
+        const bin = atob(s);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return bytes.buffer;
+    }
+    async function decryptAndSave() {
+        const resp = await fetch('{{ download_url }}');
+        if (!resp.ok) { throw new Error('download failed'); }
+        const cipher = await resp.arrayBuffer();
+        let key;
+        if (ENC_META.e2e === 2) {
+            const masterB64 = localStorage.getItem('drive_master_key') || '';
+            if (!masterB64) { throw new Error('missing master key'); }
+            const masterKey = await crypto.subtle.importKey('raw', b64ToBuffer(masterB64), 'AES-GCM', false, ['decrypt']);
+            const fileKeyRaw = await crypto.subtle.decrypt(
+                { name: 'AES-GCM', iv: b64ToBuffer(ENC_META.wrap_nonce) }, masterKey, b64ToBuffer(ENC_META.wrapped_key));
+            key = await crypto.subtle.importKey('raw', fileKeyRaw, 'AES-GCM', false, ['decrypt']);
+        } else {
+            const pass = sessionStorage.getItem('e2e_pass_' + MESSAGE_ID) || '';
+            if (!pass) { throw new Error('missing passphrase'); }
+            const keyMat = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']);
+            key = await crypto.subtle.deriveKey(
+                { name: 'PBKDF2', salt: b64ToBuffer(ENC_META.salt), iterations: ENC_META.iters || 200000, hash: 'SHA-256' },
+                keyMat, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+        }
+        const plain = await crypto.subtle.decrypt(
+            { name: 'AES-GCM', iv: b64ToBuffer(ENC_META.nonce) }, key, cipher);
+        const blob = new Blob([plain]);
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = '{{ file_name|escapejs }}';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        sessionStorage.removeItem('e2e_pass_' + MESSAGE_ID);
+        setTimeout(function () { window.location.href = "{% url 'files:list' %}"; }, 1000);
+    }
+    decryptAndSave().catch(function () {
+        document.getElementById('dl-bar').hidden = true;
+        document.getElementById('dl-status').textContent = 'Wrong passphrase or decryption failed — download cancelled.';
+    });
+</script>
+{% else %}
+<script>
+    // Trigger the download without navigating away, then go to the dashboard.
+    document.getElementById('download-link').click();
+    setTimeout(function () { window.location.href = "{% url 'files:list' %}"; }, 1000);
+</script>
+{% endif %}
+{% endblock %}

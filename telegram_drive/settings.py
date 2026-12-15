@@ -12,6 +12,9 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 
 from pathlib import Path
 import os
+from dotenv import load_dotenv
+
+load_dotenv()
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -21,23 +24,36 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # See https://docs.djangoproject.com/en/6.0/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-u!amqhj0*b@odl9#40h&l^8^&4c=(%%_8grm$o-dxdrl%j!077'
+SECRET_KEY = os.getenv("DJANGO_SECRET_KEY")
 
-# SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+DEBUG = os.getenv("DJANGO_DEBUG", "False").strip().lower() in {"1", "true", "yes"}
 
-ALLOWED_HOSTS = []
+def _env_bool(name, default):
+    return os.getenv(name, str(default)).strip().lower() in {"1", "true", "yes"}
+
+
+ALLOWED_HOSTS = [
+    host.strip()
+    for host in os.getenv(
+        "DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1"
+    ).split(",")
+    if host.strip()
+]
+
+# Local HTTP development should set DJANGO_DEBUG=True; production defaults enforce HTTPS.
+SECURE_SSL_REDIRECT = _env_bool("DJANGO_SECURE_SSL_REDIRECT", not DEBUG)
+SESSION_COOKIE_SECURE = _env_bool("DJANGO_SESSION_COOKIE_SECURE", not DEBUG)
+CSRF_COOKIE_SECURE = _env_bool("DJANGO_CSRF_COOKIE_SECURE", not DEBUG)
+SECURE_HSTS_SECONDS = int(
+    os.getenv("DJANGO_SECURE_HSTS_SECONDS", "0" if DEBUG else "31536000")
+)
+SECURE_HSTS_INCLUDE_SUBDOMAINS = _env_bool(
+    "DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS", False
+)
+SECURE_HSTS_PRELOAD = _env_bool("DJANGO_SECURE_HSTS_PRELOAD", False)
 
 
 # Application definition
-from dotenv import load_dotenv
-import os
-
-load_dotenv()
-
-SECRET_KEY = os.getenv("DJANGO_SECRET_KEY")
-
-
 INSTALLED_APPS = [
     'django.contrib.admin',
     'django.contrib.auth',
@@ -46,7 +62,7 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'dashboard',
-    # "accounts.apps.AccountsConfig",
+    'accounts.apps.AccountsConfig',
 ]
 
 MIDDLEWARE = [
@@ -128,6 +144,16 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.0/howto/static-files/
 
 STATIC_URL = 'static/'
+STATIC_ROOT = BASE_DIR / 'staticfiles'
+
+# Behind Render's TLS-terminating proxy.
+if os.getenv('RENDER'):
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
+# Serve collected static files via WhiteNoise when available (production).
+import importlib.util as _importlib_util
+if _importlib_util.find_spec('whitenoise'):
+    MIDDLEWARE.append('whitenoise.middleware.WhiteNoiseMiddleware')
 
 # Email configuration
 # EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'  # For development
@@ -135,11 +161,26 @@ EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
 EMAIL_HOST = os.getenv('EMAIL_HOST', 'smtp.gmail.com')
 EMAIL_PORT = int(os.getenv('EMAIL_PORT', 587))
 EMAIL_USE_TLS = os.getenv('EMAIL_USE_TLS', 'True').lower() == 'true'
+EMAIL_TIMEOUT = int(os.getenv('EMAIL_TIMEOUT', 10))
 EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER')
 EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD')
 DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', EMAIL_HOST_USER)
 TELEGRAM_API_ID = os.getenv('TELEGRAM_API_ID')
 TELEGRAM_API_HASH = os.getenv('TELEGRAM_API_HASH')
 TELEGRAM_PHONE = os.getenv('TELEGRAM_PHONE')
-TELEGRAM_SESSION = os.getenv('TELEGRAM_SESSION', str(BASE_DIR / 'telethon_session'))
+TELEGRAM_SESSION = os.getenv('TELEGRAM_SESSION', str(BASE_DIR / 'telegram_phone.session'))
+# Per-user storage quota in bytes (default 1 GiB); set to 0 for unlimited.
+TELEGRAM_DRIVE_QUOTA_BYTES = int(os.getenv('TELEGRAM_DRIVE_QUOTA_BYTES', str(1024 ** 3)))
+TELEGRAM_ADMIN_EMAIL = os.getenv('TELEGRAM_ADMIN_EMAIL', '')
+# Optional Fernet key encrypting the Telegram session file at rest.
+TELEGRAM_SESSION_KEY = os.getenv('TELEGRAM_SESSION_KEY', '')
+# Fernet-encrypted Telegram session token for ephemeral hosts (e.g. Render
+# free tier) where the local session file would be wiped on redeploy.
+TELEGRAM_SESSION_ENCRYPTED = os.getenv('TELEGRAM_SESSION_ENCRYPTED', '')
+# Note: web uploads are encrypted in the browser (end-to-end) before they
+# reach the server; the server only ever stores ciphertext for those files.
 MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017")
+DATABASE_URL = os.getenv(
+    "DATABASE_URL",
+    "postgresql://tdrive:tdrive-dev-pass@localhost:5432/telegram_drive",
+)

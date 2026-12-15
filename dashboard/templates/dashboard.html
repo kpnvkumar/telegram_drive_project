@@ -1,53 +1,469 @@
 {% extends "base.html" %}
 
-{% block title %}Dashboard{% endblock %}
+{% block title %}{% if trash_mode %}Trash{% else %}My files{% endif %} · Telegram Drive{% endblock %}
 
 {% block content %}
-<div class="container mt-4">
-    <div class="d-flex justify-content-between align-items-center mb-3">
-        <h2>Your Files</h2>
-        <form action="{% url 'upload' %}" method="post" enctype="multipart/form-data" class="d-flex">
-            {% csrf_token %}
-            <input type="file" name="file" class="form-control me-2" required>
-            <button type="submit" class="btn btn-success">Upload</button>
-        </form>
-         <a href="{% url 'logout' %}" class="btn btn-danger">Logout</a>
-    </div>
+<h1 class="page-title">{% if trash_mode %}Trash{% else %}My files{% endif %}</h1>
+<p class="subtitle">
+    {{ storage_used|filesizeformat }} used
+    {% if storage_quota %}of {{ storage_quota|filesizeformat }}{% else %}(unlimited){% endif %}
+    · stored in your private Telegram channel
+</p>
+{% if storage_quota %}
+<div class="quota-bar"><div class="quota-fill" id="quota-fill" data-used="{{ storage_used }}" data-quota="{{ storage_quota }}"></div></div>
+{% endif %}
 
-    <div class="card">
-        <div class="card-body">
-            <div class="table-responsive">
-                <table class="table table-striped">
-                    <thead>
-                        <tr>
-                            <th scope="col">Name</th>
-                            <th scope="col">Size</th>
-                            <th scope="col">Date</th>
-                            <th scope="col">Actions</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% for file in files %}
-                        <tr>
-                            <td>{{ file.name }}</td>
-                            <td>{{ file.size|filesizeformat }}</td>
-                            <td>{{ file.date|date:"Y-m-d H:i" }}</td>
-                            <td>
-                                {% if file.is_previewable %}
-                                <a href="{% url 'preview' file.id %}" class="btn btn-sm btn-info" target="_blank">View</a>
-                                {% endif %}
-                                <a href="{% url 'download' file.id %}" class="btn btn-sm btn-primary">Download</a>
-                            </td>
-                        </tr>
-                        {% empty %}
-                        <tr>
-                            <td colspan="4" class="text-center">You have no files.</td>
-                        </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
-            </div>
-        </div>
+<nav class="filter-chips" aria-label="File filters">
+    <a href="{% url 'files:list' %}" class="chip{% if not trash_mode and not starred_mode and not current_folder %} active{% endif %}">All files</a>
+    <a href="{% url 'files:list' %}?starred=1" class="chip{% if starred_mode %} active{% endif %}">Starred</a>
+    {% for folder in folders %}
+    <a href="{% url 'files:list' %}?folder={{ folder|urlencode }}" class="chip{% if current_folder == folder %} active{% endif %}">{{ folder }}</a>
+    {% endfor %}
+    <a href="{% url 'files:list' %}?trash=1" class="chip{% if trash_mode %} active{% endif %}">Trash</a>
+</nav>
+
+{% for message in messages %}
+<div class="alert alert-{{ message.tags }}" role="alert">{{ message }}</div>
+{% endfor %}
+
+{% if api_key_generated %}
+<div class="alert alert-success" role="alert">
+    Your new API key (copy it now, it won’t be shown again):<br><code>{{ api_key_generated }}</code>
+</div>
+{% endif %}
+
+<div class="toolbar">
+    <div class="search-box">
+        <input type="search" id="file-search" placeholder="Search files" aria-label="Search files">
+    </div>
+    <div class="view-toggle" role="group" aria-label="View">
+        <button type="button" class="btn btn-outline" id="view-grid">Grid</button>
+        <button type="button" class="btn btn-outline active" id="view-list">List</button>
     </div>
 </div>
+
+<form action="{% url 'files:upload' %}" method="post" enctype="multipart/form-data" class="upload-bar" id="upload">
+    {% csrf_token %}
+    <input type="file" name="file" id="file-input" required aria-label="Choose a file to upload">
+    <input type="text" name="folder" class="text-input" placeholder="Folder (optional)" aria-label="Folder">
+    <button type="submit" class="btn btn-primary btn-primary-auto">Upload</button>
+    <div class="upload-progress" id="upload-progress" hidden>
+        <div class="upload-progress-fill" id="upload-progress-fill"></div>
+    </div>
+    <span class="upload-note" id="upload-status">Maximum 50 MB per file · encrypted in your browser</span>
+</form>
+
+<div class="card" id="enc-card" hidden style="margin-bottom:18px;">
+    <h2 style="margin-bottom:8px;" id="enc-card-title">Unlock encryption</h2>
+    <p class="subtitle" id="enc-card-text">Enter your account password once — your files encrypt/decrypt automatically after this.</p>
+    <div class="field" style="max-width:320px;margin-bottom:12px;">
+        <label for="enc-card-password">Account password</label>
+        <input id="enc-card-password" type="password" autocomplete="current-password">
+    </div>
+    <button type="button" class="btn btn-primary btn-primary-auto" id="enc-card-btn">Unlock</button>
+</div>
+
+<div class="bulk-bar">
+    <button type="button" class="btn btn-outline bulk-danger" id="bulk-delete">Delete selected</button>
+</div>
+
+<div id="grid-view" class="file-grid" hidden>
+    {% for file in files %}
+    <div class="file-card" data-file-name="{{ file.name|lower }}">
+        <input type="checkbox" class="bulk-check" value="{{ file.id }}" aria-label="Select {{ file.name }}">
+        {% if file.is_document and file.name|lower|slice:"-4:" == ".pdf" %}
+            <span class="file-kind pdf">PDF</span>
+        {% elif file.is_document %}
+            <span class="file-kind doc">DOC</span>
+        {% elif file.mime_type|slice:":6" == "image/" %}
+            <span class="file-kind img">IMG</span>
+        {% elif file.is_text %}
+            <span class="file-kind">TXT</span>
+        {% else %}
+            <span class="file-kind">FILE</span>
+        {% endif %}
+        <span class="file-name" title="{{ file.name }}">{{ file.name }}{% if file.starred %} ★{% endif %}{% if file.encrypted %} 🔒{% endif %}</span>
+        <span class="file-meta numeric">{{ file.size|filesizeformat }} · {{ file.date|date:"Y-m-d" }}{% if file.folder %} · {{ file.folder }}{% endif %}</span>
+        <span class="actions">
+            {% if trash_mode %}
+                <form method="post" action="{% url 'files:meta' file.id %}">
+                    {% csrf_token %}<input type="hidden" name="action" value="restore">
+                    <button type="submit" class="link-button">Restore</button>
+                </form>
+                <form method="post" action="{% url 'files:delete' file.id %}" onsubmit="return confirm('Delete permanently? This cannot be undone.');">
+                    {% csrf_token %}<button type="submit" class="btn btn-danger-text">Delete permanently</button>
+                </form>
+            {% else %}
+                {% if file.is_previewable %}
+                <a href="{% url 'files:preview' file.id %}" target="_blank" rel="noopener">View</a>
+                {% endif %}
+                <a href="{% url 'files:download' file.id %}">Download</a>
+                <form method="post" action="{% url 'files:meta' file.id %}">
+                    {% csrf_token %}<input type="hidden" name="action" value="trash">
+                    <button type="submit" class="btn btn-danger-text">Delete</button>
+                </form>
+            {% endif %}
+        </span>
+    </div>
+    {% empty %}
+    <p class="muted">{% if trash_mode %}Trash is empty.{% else %}No files yet. Upload one to get started.{% endif %}</p>
+    {% endfor %}
+</div>
+
+<div id="list-view" class="card table-card">
+    <div class="table-scroll">
+        <table class="files">
+            <thead>
+                <tr>
+                    <th scope="col"><span class="sr-only">Select</span></th>
+                    <th scope="col">Name</th>
+                    <th scope="col">Size</th>
+                    <th scope="col">Uploaded</th>
+                    <th scope="col"><span class="sr-only">Actions</span></th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for file in files %}
+                <tr data-file-name="{{ file.name|lower }}">
+                    <td><input type="checkbox" class="bulk-check" value="{{ file.id }}" aria-label="Select {{ file.name }}"></td>
+                    <td class="file-name">{{ file.name }}{% if file.starred %} ★{% endif %}{% if file.folder %} <span class="folder-tag">{{ file.folder }}</span>{% endif %}{% if file.encrypted %} 🔒{% endif %}</td>
+                    <td class="numeric">{{ file.size|filesizeformat }}</td>
+                    <td class="numeric muted">{{ file.date|date:"Y-m-d H:i" }}</td>
+                    <td>
+                        <span class="actions">
+                        {% if trash_mode %}
+                            <form method="post" action="{% url 'files:meta' file.id %}">
+                                {% csrf_token %}<input type="hidden" name="action" value="restore">
+                                <button type="submit" class="link-button">Restore</button>
+                            </form>
+                            <form method="post" action="{% url 'files:delete' file.id %}" onsubmit="return confirm('Delete permanently? This cannot be undone.');">
+                                {% csrf_token %}<button type="submit" class="btn btn-danger-text">Delete permanently</button>
+                            </form>
+                        {% else %}
+                            {% if file.is_previewable %}
+                            <a href="{% url 'files:preview' file.id %}" target="_blank" rel="noopener">View</a>
+                            {% endif %}
+                            <a href="{% url 'files:download' file.id %}">Download</a>
+                            <details class="more-menu">
+                                <summary>More</summary>
+                                <div class="menu-panel">
+                                    <form method="post" action="{% url 'files:meta' file.id %}" class="menu-form">
+                                        {% csrf_token %}
+                                        <label>Rename <input type="text" name="new_name" value="{{ file.name }}" required></label>
+                                        <input type="hidden" name="action" value="rename">
+                                        <button type="submit" class="btn btn-outline">Rename</button>
+                                    </form>
+                                    <form method="post" action="{% url 'files:meta' file.id %}" class="menu-form">
+                                        {% csrf_token %}<input type="hidden" name="action" value="star">
+                                        <button type="submit" class="btn btn-outline">{% if file.starred %}Unstar{% else %}Star{% endif %}</button>
+                                    </form>
+                                    <form method="post" action="{% url 'files:meta' file.id %}" class="menu-form">
+                                        {% csrf_token %}
+                                        <label>Folder <input type="text" name="folder" value="{{ file.folder }}" placeholder="Root"></label>
+                                        <input type="hidden" name="action" value="folder">
+                                        <button type="submit" class="btn btn-outline">Move</button>
+                                    </form>
+                                    {% if file.encrypted and file.enc.e2e %}
+                                    <div class="menu-note">Locked automatically (end-to-end encryption).</div>
+                                    {% elif file.encrypted %}
+                                    <form method="post" action="{% url 'files:meta' file.id %}" class="menu-form">
+                                        {% csrf_token %}
+                                        <label>Unlock password <input type="password" name="password" autocomplete="off"></label>
+                                        <input type="hidden" name="action" value="unlock">
+                                        <button type="submit" class="btn btn-outline">Unlock file</button>
+                                    </form>
+                                    {% else %}
+                                    <form method="post" action="{% url 'files:meta' file.id %}" class="menu-form">
+                                        {% csrf_token %}
+                                        <label>Lock with password <input type="password" name="password" autocomplete="off"></label>
+                                        <input type="hidden" name="action" value="lock">
+                                        <button type="submit" class="btn btn-outline">Lock file</button>
+                                    </form>
+                                    {% endif %}
+                                    {% if file.share_token %}
+                                    <div class="menu-note">Share link:<br>
+                                        <a class="share-link" href="{% url 'shared_file' file.share_token %}" target="_blank" rel="noopener">{{ request.scheme }}://{{ request.get_host }}{% url 'shared_file' file.share_token %}</a>
+                                    </div>
+                                    <form method="post" action="{% url 'files:meta' file.id %}" class="menu-form">
+                                        {% csrf_token %}<input type="hidden" name="action" value="share_revoke">
+                                        <button type="submit" class="btn btn-outline">Revoke share link</button>
+                                    </form>
+                                    {% else %}
+                                    <form method="post" action="{% url 'files:meta' file.id %}" class="menu-form">
+                                        {% csrf_token %}
+                                        <label>Share expires
+                                            <select name="days">
+                                                <option value="0">Never</option>
+                                                <option value="1">1 day</option>
+                                                <option value="7">7 days</option>
+                                                <option value="30">30 days</option>
+                                            </select>
+                                        </label>
+                                        <label>Share password (optional) <input type="password" name="password" autocomplete="off"></label>
+                                        <input type="hidden" name="action" value="share_create">
+                                        <button type="submit" class="btn btn-outline">Create share link</button>
+                                    </form>
+                                    {% endif %}
+                                    <form method="post" action="{% url 'files:meta' file.id %}" class="menu-form">
+                                        {% csrf_token %}<input type="hidden" name="action" value="trash">
+                                        <button type="submit" class="btn btn-danger-text">Move to trash</button>
+                                    </form>
+                                </div>
+                            </details>
+                        {% endif %}
+                        </span>
+                    </td>
+                </tr>
+                {% empty %}
+                <tr>
+                    <td colspan="5"><div class="empty-state">{% if trash_mode %}Trash is empty.{% else %}No files yet. Upload one to get started.{% endif %}</div></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="card" style="margin-top:18px;">
+    <h2 style="margin-bottom:8px;">API access</h2>
+    <p class="subtitle">
+        Use an API key with the REST API (`/api/files/`) from scripts or the sync tool.
+        {% if api_key_set %}A key is currently active.{% else %}No key generated yet.{% endif %}
+    </p>
+    <div class="button-row" style="margin-top:0;">
+        <form method="post" action="{% url 'generate_api_key' %}">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-outline">{% if api_key_set %}Regenerate key{% else %}Generate key{% endif %}</button>
+        </form>
+        {% if api_key_set %}
+        <form method="post" action="{% url 'revoke_api_key' %}">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-outline">Revoke key</button>
+        </form>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    const gridView = document.getElementById('grid-view');
+    const listView = document.getElementById('list-view');
+    const gridBtn = document.getElementById('view-grid');
+    const listBtn = document.getElementById('view-list');
+
+    function setView(which) {
+        gridView.hidden = which !== 'grid';
+        listView.hidden = which !== 'list';
+        gridBtn.classList.toggle('active', which === 'grid');
+        listBtn.classList.toggle('active', which === 'list');
+        try { localStorage.setItem('drive-view', which); } catch (e) {}
+    }
+    gridBtn.addEventListener('click', () => setView('grid'));
+    listBtn.addEventListener('click', () => setView('list'));
+    let saved = 'list';
+    try { saved = localStorage.getItem('drive-view') || 'list'; } catch (e) {}
+    setView(saved === 'grid' ? 'grid' : 'list');
+
+    // Accordion: only one More menu open at a time.
+    document.querySelectorAll('details.more-menu').forEach(function (details) {
+        details.addEventListener('toggle', function () {
+            if (details.open) {
+                document.querySelectorAll('details.more-menu').forEach(function (other) {
+                    if (other !== details) other.open = false;
+                });
+            }
+        });
+    });
+
+    document.getElementById('file-search').addEventListener('input', function () {
+        const term = this.value.trim().toLowerCase();
+        document.querySelectorAll('[data-file-name]').forEach(function (el) {
+            el.style.display = el.dataset.fileName.includes(term) ? '' : 'none';
+        });
+    });
+
+    const quotaFill = document.getElementById('quota-fill');
+    if (quotaFill) {
+        const pct = Math.min(100, (Number(quotaFill.dataset.used || 0) * 100) / Number(quotaFill.dataset.quota || 1));
+        quotaFill.style.width = pct + '%';
+    }
+
+    function csrfToken() {
+        const match = document.cookie.match(/csrftoken=([^;]+)/);
+        return match ? match[1] : '';
+    }
+    function bulkAction(url, extra) {
+        const ids = Array.from(document.querySelectorAll('.bulk-check:checked')).map(el => el.value);
+        if (!ids.length) { alert('Select at least one file.'); return; }
+        document.querySelectorAll('.bulk-bar .btn').forEach(b => { b.disabled = true; });
+        const form = document.createElement('form');
+        form.method = 'post';
+        form.action = url;
+        const token = document.createElement('input');
+        token.type = 'hidden'; token.name = 'csrfmiddlewaretoken'; token.value = csrfToken();
+        form.appendChild(token);
+        ids.forEach(id => {
+            const input = document.createElement('input');
+            input.type = 'hidden'; input.name = 'file_ids'; input.value = id;
+            form.appendChild(input);
+        });
+        Object.entries(extra || {}).forEach(([name, value]) => {
+            const input = document.createElement('input');
+            input.type = 'hidden'; input.name = name; input.value = value;
+            form.appendChild(input);
+        });
+        document.body.appendChild(form);
+        form.submit();
+    }
+    document.getElementById('bulk-delete').addEventListener('click', function () {
+        if (confirm('Delete selected files permanently?')) bulkAction('{% url "files:bulk_delete" %}');
+    });
+
+    // Unlock/enrol the per-user E2E master key (wrapped by account password).
+    async function initEncryption() {
+        if (localStorage.getItem('drive_master_key')) return;
+        const card = document.getElementById('enc-card');
+        let info;
+        try {
+            info = await (await fetch('{% url "files:own_encryption_key" %}')).json();
+        } catch (e) { return; }
+        card.hidden = false;
+        const title = document.getElementById('enc-card-title');
+        const text = document.getElementById('enc-card-text');
+        const btn = document.getElementById('enc-card-btn');
+        if (info.enrolled) {
+            title.textContent = 'Unlock encryption';
+            btn.textContent = 'Unlock';
+            btn.onclick = async function () {
+                const pw = document.getElementById('enc-card-password').value;
+                try {
+                    const wrapped = b64ToBytes(info.wrapped);
+                    const keyMat = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveKey']);
+                    const wrapKey = await crypto.subtle.deriveKey(
+                        { name: 'PBKDF2', salt: b64ToBytes(info.salt), iterations: 600000, hash: 'SHA-256' },
+                        keyMat, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+                    const masterRaw = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: wrapped.slice(0, 12) }, wrapKey, wrapped.slice(12));
+                    localStorage.setItem('drive_master_key', bytesToB64(new Uint8Array(masterRaw)));
+                    card.hidden = true;
+                } catch (e) { text.textContent = 'Wrong account password.'; }
+            };
+        } else {
+            title.textContent = 'Set up encryption key';
+            text.textContent = 'Create your automatic encryption key, protected by your account password. You only do this once per account.';
+            btn.textContent = 'Create key';
+            btn.onclick = async function () {
+                const pw = document.getElementById('enc-card-password').value;
+                if (!pw) return;
+                const salt = crypto.getRandomValues(new Uint8Array(16));
+                const wrapNonce = crypto.getRandomValues(new Uint8Array(12));
+                const masterKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
+                const masterRaw = await crypto.subtle.exportKey('raw', masterKey);
+                const keyMat = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveKey']);
+                const wrapKey = await crypto.subtle.deriveKey(
+                    { name: 'PBKDF2', salt: salt, iterations: 600000, hash: 'SHA-256' },
+                    keyMat, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+                const wrapped = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: wrapNonce }, wrapKey, masterRaw);
+                const combined = new Uint8Array(12 + wrapped.byteLength);
+                combined.set(wrapNonce, 0);
+                combined.set(new Uint8Array(wrapped), 12);
+                const token = document.cookie.match(/csrftoken=([^;]+)/)[1];
+                const body = new URLSearchParams({ salt: bytesToB64(salt), wrapped: bytesToB64(combined) });
+                const resp = await fetch('{% url "files:own_encryption_key" %}', {
+                    method: 'POST', headers: { 'X-CSRFToken': token }, body: body,
+                });
+                if (resp.ok) {
+                    localStorage.setItem('drive_master_key', bytesToB64(new Uint8Array(masterRaw)));
+                    card.hidden = true;
+                } else {
+                    text.textContent = 'Could not save the key. Please retry.';
+                }
+            };
+        }
+    }
+    initEncryption();
+
+    const uploadForm = document.getElementById('upload');
+    function bytesToB64(bytes) {
+        const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+        let bin = '';
+        arr.forEach(b => { bin += String.fromCharCode(b); });
+        return btoa(bin);
+    }
+    function b64ToBytes(s) {
+        const bin = atob(s);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return bytes;
+    }
+    function bytesToHex(buffer) {
+        return Array.from(new Uint8Array(buffer)).map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+    uploadForm.addEventListener('submit', async function (event) {
+        // End-to-end encryption: the file is encrypted in this browser with a
+        // passphrase-derived key; only ciphertext is sent to the server.
+        event.preventDefault();
+        const bar = document.getElementById('upload-progress');
+        const fill = document.getElementById('upload-progress-fill');
+        const status = document.getElementById('upload-status');
+        const fileInput = document.getElementById('file-input');
+        if (!fileInput.files.length) return;
+        if (!window.crypto || !crypto.subtle) {
+            status.textContent = 'WebCrypto unavailable (needs HTTPS or localhost). Upload cancelled.';
+            return;
+        }
+        const masterB64 = localStorage.getItem('drive_master_key');
+        if (!masterB64) {
+            status.textContent = 'Encryption is locked — unlock it above first.';
+            document.getElementById('enc-card').hidden = false;
+            return;
+        }
+        bar.hidden = false;
+        fill.style.width = '0%';
+        status.textContent = 'Encrypting in your browser…';
+        const submitBtn = uploadForm.querySelector('button[type="submit"]');
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Uploading…';
+        const file = fileInput.files[0];
+        const plain = await file.arrayBuffer();
+        const osha = bytesToHex(await crypto.subtle.digest('SHA-256', plain));
+        const masterKey = await crypto.subtle.importKey('raw', b64ToBytes(masterB64), 'AES-GCM', false, ['encrypt']);
+        const fileKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
+        const nonce = crypto.getRandomValues(new Uint8Array(12));
+        const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, fileKey, plain);
+        const fileKeyRaw = await crypto.subtle.exportKey('raw', fileKey);
+        const wrapNonce = crypto.getRandomValues(new Uint8Array(12));
+        const wrapped = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: wrapNonce }, masterKey, fileKeyRaw);
+        const meta = { e2e: 2, wrap_nonce: bytesToB64(wrapNonce), wrapped_key: bytesToB64(wrapped), nonce: bytesToB64(nonce), osha: osha };
+        const fd = new FormData();
+        fd.append('csrfmiddlewaretoken', uploadForm.querySelector('[name=csrfmiddlewaretoken]').value);
+        fd.append('folder', uploadForm.querySelector('[name=folder]').value || '');
+        fd.append('client_enc_meta', JSON.stringify(meta));
+        fd.append('file', new Blob([cipher], { type: 'application/octet-stream' }), file.name);
+        const xhr = new XMLHttpRequest();
+        status.textContent = 'Uploading encrypted file…';
+        xhr.upload.addEventListener('progress', function (e) {
+            if (e.lengthComputable) {
+                fill.style.width = Math.round((e.loaded * 100) / e.total) + '%';
+            }
+        });
+        xhr.upload.addEventListener('load', function () {
+            // Browser->server done; now waiting for Telegram processing.
+            bar.classList.add('indeterminate');
+            status.innerHTML = '<span class="spinner"></span>Uploading to Telegram — please wait…';
+        });
+        xhr.addEventListener('load', function () {
+            status.textContent = 'Processing in Telegram…';
+            window.location.reload();
+        });
+        xhr.addEventListener('error', function () {
+            status.textContent = 'Upload failed. Please retry.';
+            submitBtn.disabled = false;
+            submitBtn.textContent = 'Upload';
+        });
+        xhr.open('POST', uploadForm.action);
+        xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+        xhr.send(fd);
+    });
+</script>
 {% endblock %}

@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+
+{% block title %}Locker · Telegram Drive{% endblock %}
+
+{% block content %}
+<h1 class="page-title">Locker</h1>
+<p class="subtitle">Your locked (encrypted) files. Keys are unwrapped or derived only in your browser — the server never sees them.</p>
+
+{% for message in messages %}
+<div class="alert alert-{{ message.tags }}" role="alert">{{ message }}</div>
+{% endfor %}
+
+<div class="card table-card">
+    <div class="table-scroll">
+        <table class="files">
+            <thead>
+                <tr>
+                    <th scope="col">Name</th>
+                    <th scope="col">Size</th>
+                    <th scope="col">Type</th>
+                    <th scope="col">Key</th>
+                    <th scope="col"><span class="sr-only">Actions</span></th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for file in locked_files %}
+                <tr data-file-id="{{ file.id }}">
+                    <td class="file-name">{{ file.name }} 🔒</td>
+                    <td class="numeric">{{ file.size|filesizeformat }}</td>
+                    <td>{{ file.kind }}</td>
+                    <td>
+                        {% if file.kind == "Auto E2E" %}
+                            <button type="button" class="btn btn-outline btn-sm" data-show-key="{{ file.id }}">Show key</button>
+                        {% else %}
+                            <span style="display:inline-flex;gap:6px;align-items:center;">
+                                <input type="password" class="key-pass text-input" style="height:32px;max-width:150px;" placeholder="{% if file.kind == 'Passphrase E2E' %}Passphrase{% else %}File password{% endif %}" aria-label="Key password for {{ file.name }}">
+                                <button type="button" class="btn btn-outline btn-sm" data-show-key="{{ file.id }}">Show key</button>
+                            </span>
+                        {% endif %}
+                        <div class="key-out-row" hidden style="margin-top:8px;">
+                            <code class="key-out" style="word-break:break-all;font-size:12px;"></code>
+                            <button type="button" class="btn btn-outline btn-sm key-copy">Copy</button>
+                        </div>
+                        <div class="small muted key-status" role="alert"></div>
+                    </td>
+                    <td>
+                        <span class="actions">
+                            <a href="{% url 'files:preview' file.id %}" target="_blank" rel="noopener">View</a>
+                            <a href="{% url 'files:download' file.id %}">Download</a>
+                        </span>
+                    </td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="5"><div class="empty-state">No locked files yet. Uploads from the dashboard are locked automatically.</div></td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<script type="application/json" id="locker-data">{{ locker_json|safe }}</script>
+<script>
+    const FILES = JSON.parse(document.getElementById('locker-data').textContent);
+    const byId = {};
+    FILES.forEach(f => { byId[f.id] = f; });
+
+    function b64ToBuffer(s) {
+        const bin = atob(s);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return bytes.buffer;
+    }
+    function b64ToBytes(s) { return new Uint8Array(b64ToBuffer(s)); }
+    function bytesToB64(bytes) {
+        const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+        let bin = '';
+        arr.forEach(b => { bin += String.fromCharCode(b); });
+        return btoa(bin);
+    }
+
+    async function deriveKey(password, saltB64, iterations) {
+        const keyMat = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+        return crypto.subtle.deriveKey(
+            { name: 'PBKDF2', salt: b64ToBuffer(saltB64), iterations: iterations || 200000, hash: 'SHA-256' },
+            keyMat, { name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
+    }
+
+    async function revealKey(file, password) {
+        const enc = file.enc || {};
+        if (enc.e2e === 2) {
+            const masterB64 = localStorage.getItem('drive_master_key') || '';
+            if (!masterB64) { throw new Error('locked'); }
+            const masterKey = await crypto.subtle.importKey('raw', b64ToBuffer(masterB64), 'AES-GCM', false, ['decrypt']);
+            const raw = await crypto.subtle.decrypt(
+                { name: 'AES-GCM', iv: b64ToBuffer(enc.wrap_nonce) }, masterKey, b64ToBuffer(enc.wrapped_key));
+            return bytesToB64(new Uint8Array(raw));
+        }
+        const key = await deriveKey(password, enc.salt, enc.iters);
+        const raw = await crypto.subtle.exportKey('raw', key);
+        return bytesToB64(new Uint8Array(raw));
+    }
+
+    document.querySelectorAll('[data-show-key]').forEach(function (btn) {
+        btn.addEventListener('click', async function () {
+            const row = btn.closest('tr');
+            const file = byId[Number(btn.dataset.showKey)];
+            const passInput = row.querySelector('.key-pass');
+            const status = row.querySelector('.key-status');
+            const outRow = row.querySelector('.key-out-row');
+            const out = row.querySelector('.key-out');
+            try {
+                btn.disabled = true;
+                status.textContent = 'Revealing key in your browser…';
+                const keyB64 = await revealKey(file, passInput ? passInput.value : '');
+                out.textContent = keyB64;
+                outRow.hidden = false;
+                status.textContent = '';
+                row.querySelector('.key-copy').onclick = async function () {
+                    if (navigator.clipboard) { await navigator.clipboard.writeText(keyB64); }
+                    status.textContent = 'Key copied.';
+                };
+            } catch (e) {
+                outRow.hidden = true;
+                status.textContent = (file.enc && file.enc.e2e === 2)
+                    ? 'Master key locked — sign in again to reveal keys automatically.'
+                    : 'Wrong password, or key derivation failed.';
+            } finally {
+                btn.disabled = false;
+            }
+        });
+    });
+</script>
+{% endblock %}
