@@ -288,6 +288,8 @@ class PostgresUsersCollection:
                 channel = value or {}
                 set_parts += ["channel_id = %s", "channel_access_hash = %s", "channel_name = %s"]
                 params += [channel.get("id"), channel.get("access_hash"), channel.get("name")]
+            elif field == "otp_send_timestamps" and not value:
+                set_parts.append("otp_send_timestamps = '{}'")
             else:
                 set_parts.append(f"{_column_for(field)} = %s")
                 params.append(_convert_param(field, value))
