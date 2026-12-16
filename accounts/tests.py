@@ -309,6 +309,22 @@ class EmailTests(TestCase):
         self.assertEqual(mail.outbox[0].to, ["user@example.com"])
         self.assertIn("123456", mail.outbox[0].body)
 
+    @override_settings(EMAIL_PROVIDER="brevo", BREVO_API_KEY="test-key", DEFAULT_FROM_EMAIL="sender@example.com")
+    def test_brevo_https_path_sends_without_smtp(self):
+        import json as _json
+        from unittest.mock import Mock
+
+        mock_response = Mock(status=201)
+        mock_response.__enter__ = Mock(return_value=mock_response)
+        mock_response.__exit__ = Mock(return_value=False)
+        with patch("urllib.request.urlopen", return_value=mock_response) as urlopen:
+            self.assertTrue(send_otp_email("user@example.com", "123456"))
+        request = urlopen.call_args.args[0]
+        self.assertIn("api.brevo.com", request.full_url)
+        payload = _json.loads(request.data.decode())
+        self.assertEqual(payload["to"], [{"email": "user@example.com"}])
+        self.assertIn("123456", payload["textContent"])
+
     @patch("accounts.email.send_mail", side_effect=OSError("SMTP unavailable"))
     def test_email_transport_failure_is_reported(self, send_mail_mock):
         self.assertFalse(send_otp_email("user@example.com", "123456"))
