@@ -5,7 +5,8 @@ Each app account gets a separate private channel named after the username derive
 from its email address, created after email verification. If Telegram is
 unavailable, creation is retried on the user's first upload. These are private channels,
 not separate Telegram "Saved Messages" chats. The Telegram account owner and
-anyone with access to its session can read every stored file.
+anyone with access to its session can see file metadata and read unencrypted
+files; browser-encrypted files require their decryption key.
 
 1. Install `requirements.txt` in the project virtual environment.
 2. Obtain an API ID and API hash at https://my.telegram.org. Set the following
@@ -14,7 +15,7 @@ anyone with access to its session can read every stored file.
    ```dotenv
    DJANGO_SECRET_KEY=replace-with-a-long-random-secret
    DJANGO_DEBUG=True
-   MONGO_URI=mongodb://localhost:27017
+   DATABASE_URL=postgresql://tdrive:replace-me@localhost:5432/telegram_drive
    TELEGRAM_API_ID=your_api_id
    TELEGRAM_API_HASH=your_api_hash
    TELEGRAM_PHONE=+15551234567
@@ -26,9 +27,9 @@ anyone with access to its session can read every stored file.
    DEFAULT_FROM_EMAIL=your_email
    ```
 
-3. Start MongoDB and configure working SMTP credentials. Passwords are stored
-   as hashes in MongoDB; email OTPs are required for signup, login and each
-   download. The existing OTP rate limit applies across these actions.
+3. Start PostgreSQL and set `DATABASE_URL`. User accounts and password hashes
+   are stored there; email OTPs are required for signup, login and download.
+   Configure SMTP credentials for local email delivery.
 4. Run `python manage.py migrate`, then `python manage.py telegram_login`.
    Enter Telegram's login code and, if enabled, its two-step verification
    password in the terminal. Telegram may deliver the code to an existing
@@ -46,7 +47,7 @@ The app currently limits uploads to 50 MB and previews to 10 MB. Image, text,
 PDF and DOCX previews are supported; previewing exposes the file content without
 a separate download OTP. Downloads require a new email OTP for that specific file.
 
-Each account is assigned its own channel by MongoDB account ID. Assignments are
+Each account is assigned its own channel by PostgreSQL account ID. Assignments are
 never reused between accounts, because different email addresses can share the
 same prefix. Telegram may limit channel creation, and accounts are subject to
 Telegram's policies.

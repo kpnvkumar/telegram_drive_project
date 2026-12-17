@@ -102,9 +102,9 @@ WSGI_APPLICATION = 'telegram_drive.wsgi.application'
 # https://docs.djangoproject.com/en/6.0/ref/settings/#databases
 
 DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+    "default": {
+        "ENGINE": "django.db.backends.sqlite3",
+        "NAME": BASE_DIR / "db.sqlite3",
     }
 }
 
@@ -143,7 +143,7 @@ USE_TZ = True
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/6.0/howto/static-files/
 
-STATIC_URL = 'static/'
+STATIC_URL = '/static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 
 # Behind Render's TLS-terminating proxy.
@@ -153,7 +153,8 @@ if os.getenv('RENDER'):
 # Serve collected static files via WhiteNoise when available (production).
 import importlib.util as _importlib_util
 if _importlib_util.find_spec('whitenoise'):
-    MIDDLEWARE.append('whitenoise.middleware.WhiteNoiseMiddleware')
+    # Must be directly after SecurityMiddleware.
+    MIDDLEWARE.insert(1, 'whitenoise.middleware.WhiteNoiseMiddleware')
 
 # Email configuration
 # EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'  # For development
@@ -164,11 +165,6 @@ EMAIL_USE_TLS = os.getenv('EMAIL_USE_TLS', 'True').lower() == 'true'
 EMAIL_TIMEOUT = int(os.getenv('EMAIL_TIMEOUT', 10))
 EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER')
 EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD')
-# HTTPS email API provider ("resend"/"brevo") — used where SMTP is blocked
-# (e.g. Render free tier). Falls back to SMTP when unset.
-EMAIL_PROVIDER = os.getenv('EMAIL_PROVIDER', '')
-RESEND_API_KEY = os.getenv('RESEND_API_KEY', '')
-BREVO_API_KEY = os.getenv('BREVO_API_KEY', '')
 DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', EMAIL_HOST_USER)
 TELEGRAM_API_ID = os.getenv('TELEGRAM_API_ID')
 TELEGRAM_API_HASH = os.getenv('TELEGRAM_API_HASH')
