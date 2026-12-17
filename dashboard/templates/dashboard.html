@@ -169,17 +169,18 @@
                                     </form>
                                     {% if file.encrypted and file.enc.e2e %}
                                     <div class="menu-note">End-to-end encrypted.</div>
-                                    {% elif file.encrypted %}
+                                    {% elif file.encrypted and not file.enc.system %}
+                                    <div class="menu-note">Locked with your password.</div>
                                     <form method="post" action="{% url 'files:meta' file.id %}" class="menu-form">
                                         {% csrf_token %}
-                                        <label>Unlock password <input type="password" name="password" autocomplete="off"></label>
+                                        <label>Unlock password <input type="password" name="password" required autocomplete="off"></label>
                                         <input type="hidden" name="action" value="unlock">
                                         <button type="submit" class="btn btn-outline">Unlock file</button>
                                     </form>
                                     {% else %}
                                     <form method="post" action="{% url 'files:meta' file.id %}" class="menu-form">
                                         {% csrf_token %}
-                                        <label>Lock with password <input type="password" name="password" autocomplete="off"></label>
+                                        <label>Lock with password <input type="password" name="password" required autocomplete="off"></label>
                                         <input type="hidden" name="action" value="lock">
                                         <button type="submit" class="btn btn-outline">Lock file</button>
                                     </form>
