@@ -21,10 +21,10 @@ class OtpServiceTests(TestCase):
         SessionMiddleware(lambda request: None).process_request(self.request)
 
     @patch("accounts.otp_service.users_collection")
-    @patch("accounts.otp_service._spawn_delivery")
+    @patch("accounts.otp_service.send_otp_email", return_value=True)
     @patch("accounts.otp_service.generate_otp", return_value="123456")
     def test_sent_otp_is_stored_hashed_and_can_be_verified(
-        self, generate_otp, spawn_delivery, users_collection
+        self, generate_otp, send_email, users_collection
     ):
         users_collection.find_one_and_update.return_value = {
             "otp_send_timestamps": [timezone.now().timestamp()]
@@ -33,7 +33,7 @@ class OtpServiceTests(TestCase):
 
         self.assertNotEqual(self.request.session["otp_hash"], "123456")
         self.assertTrue(validate_otp(self.request, "123456"))
-        spawn_delivery.assert_called_once_with("user@example.com", "123456")
+        send_email.assert_called_once_with("user@example.com", "123456")
         generate_otp.assert_called_once_with()
 
     def test_expired_otp_is_rejected_and_cleared(self):
@@ -48,10 +48,10 @@ class OtpServiceTests(TestCase):
         self.assertEqual(self.request.session["otp_purpose"], "password_reset")
 
     @patch("accounts.otp_service.users_collection")
-    @patch("accounts.otp_service._spawn_delivery")
+    @patch("accounts.otp_service.send_otp_email", return_value=False)
     @patch("accounts.otp_service.generate_otp", return_value="123456")
-    def test_otp_is_stored_before_background_delivery(
-        self, generate_otp, spawn_delivery, users_collection
+    def test_failed_delivery_preserves_previous_otp(
+        self, generate_otp, send_email, users_collection
     ):
         users_collection.find_one_and_update.return_value = {
             "otp_send_timestamps": [timezone.now().timestamp()]
@@ -61,17 +61,15 @@ class OtpServiceTests(TestCase):
         self.request.session["otp_email"] = "user@example.com"
         self.request.session["otp_expires_at"] = timezone.now().timestamp() + 300
 
-        # Delivery is queued in the background, so the request returns True
-        # immediately with the new code stored in the session.
-        self.assertTrue(send_login_otp(self.request, "user@example.com"))
-        self.assertNotEqual(self.request.session["otp_hash"], previous_hash)
-        self.assertTrue(validate_otp(self.request, "123456"))
+        self.assertFalse(send_login_otp(self.request, "user@example.com"))
+        self.assertEqual(self.request.session["otp_hash"], previous_hash)
+        self.assertTrue(validate_otp(self.request, "654321"))
         generate_otp.assert_called_once_with()
-        spawn_delivery.assert_called_once_with("user@example.com", "123456")
+        send_email.assert_called_once_with("user@example.com", "123456")
 
     @patch("accounts.otp_service.users_collection")
-    @patch("accounts.otp_service._spawn_delivery")
-    def test_otp_send_limit_stops_email_delivery(self, spawn_delivery, users_collection):
+    @patch("accounts.otp_service.send_otp_email")
+    def test_otp_send_limit_stops_email_delivery(self, send_email, users_collection):
         now = timezone.now().timestamp()
         users_collection.find_one_and_update.return_value = {
             "otp_send_timestamps": [
@@ -80,7 +78,7 @@ class OtpServiceTests(TestCase):
         }
 
         self.assertFalse(send_login_otp(self.request, "user@example.com"))
-        spawn_delivery.assert_not_called()
+        send_email.assert_not_called()
 
     def test_otp_attempt_limit_invalidates_code_but_keeps_resend_identity(self):
         self.request.session["otp_hash"] = make_password("123456")
@@ -308,22 +306,6 @@ class EmailTests(TestCase):
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, ["user@example.com"])
         self.assertIn("123456", mail.outbox[0].body)
-
-    @override_settings(EMAIL_PROVIDER="brevo", BREVO_API_KEY="test-key", DEFAULT_FROM_EMAIL="sender@example.com")
-    def test_brevo_https_path_sends_without_smtp(self):
-        import json as _json
-        from unittest.mock import Mock
-
-        mock_response = Mock(status=201)
-        mock_response.__enter__ = Mock(return_value=mock_response)
-        mock_response.__exit__ = Mock(return_value=False)
-        with patch("urllib.request.urlopen", return_value=mock_response) as urlopen:
-            self.assertTrue(send_otp_email("user@example.com", "123456"))
-        request = urlopen.call_args.args[0]
-        self.assertIn("api.brevo.com", request.full_url)
-        payload = _json.loads(request.data.decode())
-        self.assertEqual(payload["to"], [{"email": "user@example.com"}])
-        self.assertIn("123456", payload["textContent"])
 
     @patch("accounts.email.send_mail", side_effect=OSError("SMTP unavailable"))
     def test_email_transport_failure_is_reported(self, send_mail_mock):

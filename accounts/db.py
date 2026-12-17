@@ -131,6 +131,7 @@ def _doc_to_row(doc):
         row["channel_id"] = channel.get("id")
         row["channel_access_hash"] = channel.get("access_hash")
         row["channel_name"] = channel.get("name")
+    row["channel_lock"] = doc.get("phone_channel_lock")
     stamps = doc.get("otp_send_timestamps") or []
     row["otp_send_timestamps"] = [_to_datetime(s) for s in stamps]
     if doc.get("phone_channel_lock_expires") is not None:
@@ -139,7 +140,11 @@ def _doc_to_row(doc):
 
 
 def _column_for(field):
-    return "id" if field == "_id" else field
+    return {
+        "_id": "id",
+        "phone_channel_lock": "channel_lock",
+        "phone_channel_lock_expires": "channel_lock_expires_at",
+    }.get(field, field)
 
 
 def _convert_param(field, value):

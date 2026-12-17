@@ -1,5 +1,4 @@
 import math
-import threading
 from datetime import timedelta
 import logging
 
@@ -62,18 +61,6 @@ def _record_otp_send(email):
     return len(recent_sends) <= MAX_OTP_SENDS
 
 
-def _deliver_otp(email, otp):
-    try:
-        if not send_otp_email(email, otp):
-            logger.warning("OTP email delivery failed.")
-    except Exception:
-        logger.exception("OTP email delivery failed.")
-
-
-def _spawn_delivery(email, otp):
-    threading.Thread(target=_deliver_otp, args=(email, otp), daemon=True).start()
-
-
 def send_login_otp(request, email, purpose="login"):
     if not _record_otp_send(email):
         logger.warning("OTP send limit reached or account unavailable.")
@@ -81,9 +68,15 @@ def send_login_otp(request, email, purpose="login"):
 
     otp = generate_otp()
 
-    # Store the OTP in the session first, then deliver the email in a
-    # background thread so SMTP latency never blocks the request. The code
-    # remains valid for 5 minutes; users can resend if delivery fails.
+    # Only replace the previous code after email delivery is accepted. This avoids
+    # telling users a code was sent when the provider rejected the request.
+    try:
+        if not send_otp_email(email, otp):
+            return False
+    except Exception:
+        logger.exception("OTP email delivery failed.")
+        return False
+
     clear_otp_session(request)
     request.session["otp_hash"] = hash_otp(otp)
     request.session["otp_email"] = email
@@ -92,7 +85,6 @@ def send_login_otp(request, email, purpose="login"):
     ).timestamp()
     request.session["otp_purpose"] = purpose
     request.session["otp_attempts"] = 0
-    _spawn_delivery(email, otp)
     return True
 
 
