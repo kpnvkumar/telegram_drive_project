@@ -736,7 +736,8 @@ def lock_file(locator, anchor_id, password, internal_key=None):
     finally:
         _release_buffer(buffer)
     new_id = upload_file(locator, SimpleUploadedFile(name, data), name,
-                         folder=entry.get("folder") or "", encrypt_password=password)
+                         folder=entry.get("folder") or "", encrypt_password=password,
+                         system_encryption=False)
     if entry.get("starred"):
         update_file_meta(locator, new_id, starred=True)
     delete_file(locator, anchor_id)
