@@ -1,13 +1,13 @@
-{% extends "base.html" %}
+﻿{% extends "base.html" %}
 
-{% block title %}{% if trash_mode %}Trash{% else %}My files{% endif %} · Telegram Drive{% endblock %}
+{% block title %}{% if trash_mode %}Trash{% else %}My files{% endif %} Â· Telegram Drive{% endblock %}
 
 {% block content %}
 <h1 class="page-title">{% if trash_mode %}Trash{% else %}My files{% endif %}</h1>
 <p class="subtitle">
     {{ storage_used|filesizeformat }} used
     {% if storage_quota %}of {{ storage_quota|filesizeformat }}{% else %}(unlimited){% endif %}
-    · stored in your private Telegram channel
+    Â· stored in your private Telegram channel
 </p>
 {% if storage_quota %}
 <div class="quota-bar"><div class="quota-fill" id="quota-fill" data-used="{{ storage_used }}" data-quota="{{ storage_quota }}"></div></div>
@@ -28,7 +28,7 @@
 
 {% if api_key_generated %}
 <div class="alert alert-success" role="alert">
-    Your new API key (copy it now, it won’t be shown again):<br><code>{{ api_key_generated }}</code>
+    Your new API key (copy it now, it wonâ€™t be shown again):<br><code>{{ api_key_generated }}</code>
 </div>
 {% endif %}
 
@@ -46,16 +46,20 @@
     {% csrf_token %}
     <input type="file" name="file" id="file-input" required aria-label="Choose a file to upload">
     <input type="text" name="folder" class="text-input" placeholder="Folder (optional)" aria-label="Folder">
+    <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px;color:#5f6368;">
+        <input type="checkbox" id="encrypt-upload">
+        Encrypt in browser (end-to-end)
+    </label>
     <button type="submit" class="btn btn-primary btn-primary-auto">Upload</button>
     <div class="upload-progress" id="upload-progress" hidden>
         <div class="upload-progress-fill" id="upload-progress-fill"></div>
     </div>
-    <span class="upload-note" id="upload-status">Maximum 50 MB per file · encrypted in your browser</span>
+    <span class="upload-note" id="upload-status">Maximum 50 MB per file</span>
 </form>
 
 <div class="card" id="enc-card" hidden style="margin-bottom:18px;">
     <h2 style="margin-bottom:8px;" id="enc-card-title">Unlock encryption</h2>
-    <p class="subtitle" id="enc-card-text">Enter your account password once — your files encrypt/decrypt automatically after this.</p>
+    <p class="subtitle" id="enc-card-text">Enter your account password once â€” your files encrypt/decrypt automatically after this.</p>
     <div class="field" style="max-width:320px;margin-bottom:12px;">
         <label for="enc-card-password">Account password</label>
         <input id="enc-card-password" type="password" autocomplete="current-password">
@@ -82,8 +86,8 @@
         {% else %}
             <span class="file-kind">FILE</span>
         {% endif %}
-        <span class="file-name" title="{{ file.name }}">{{ file.name }}{% if file.starred %} ★{% endif %}{% if file.encrypted %} 🔒{% endif %}</span>
-        <span class="file-meta numeric">{{ file.size|filesizeformat }} · {{ file.date|date:"Y-m-d" }}{% if file.folder %} · {{ file.folder }}{% endif %}</span>
+        <span class="file-name" title="{{ file.name }}">{{ file.name }}{% if file.starred %} â˜…{% endif %}{% if file.encrypted %} ðŸ”’{% endif %}</span>
+        <span class="file-meta numeric">{{ file.size|filesizeformat }} Â· {{ file.date|date:"Y-m-d" }}{% if file.folder %} Â· {{ file.folder }}{% endif %}</span>
         <span class="actions">
             {% if trash_mode %}
                 <form method="post" action="{% url 'files:meta' file.id %}">
@@ -126,7 +130,7 @@
                 {% for file in files %}
                 <tr data-file-name="{{ file.name|lower }}">
                     <td><input type="checkbox" class="bulk-check" value="{{ file.id }}" aria-label="Select {{ file.name }}"></td>
-                    <td class="file-name">{{ file.name }}{% if file.starred %} ★{% endif %}{% if file.folder %} <span class="folder-tag">{{ file.folder }}</span>{% endif %}{% if file.encrypted %} 🔒{% endif %}</td>
+                    <td class="file-name">{{ file.name }}{% if file.starred %} â˜…{% endif %}{% if file.folder %} <span class="folder-tag">{{ file.folder }}</span>{% endif %}{% if file.encrypted %} ðŸ”’{% endif %}</td>
                     <td class="numeric">{{ file.size|filesizeformat }}</td>
                     <td class="numeric muted">{{ file.date|date:"Y-m-d H:i" }}</td>
                     <td>
@@ -164,7 +168,7 @@
                                         <button type="submit" class="btn btn-outline">Move</button>
                                     </form>
                                     {% if file.encrypted and file.enc.e2e %}
-                                    <div class="menu-note">Locked automatically (end-to-end encryption).</div>
+                                    <div class="menu-note">End-to-end encrypted.</div>
                                     {% elif file.encrypted %}
                                     <form method="post" action="{% url 'files:meta' file.id %}" class="menu-form">
                                         {% csrf_token %}
@@ -188,6 +192,8 @@
                                         {% csrf_token %}<input type="hidden" name="action" value="share_revoke">
                                         <button type="submit" class="btn btn-outline">Revoke share link</button>
                                     </form>
+                                    {% elif file.encrypted and file.enc.e2e %}
+                                    <div class="menu-note">End-to-end encrypted files can't be shared by link.</div>
                                     {% else %}
                                     <form method="post" action="{% url 'files:meta' file.id %}" class="menu-form">
                                         {% csrf_token %}
@@ -400,48 +406,65 @@
         return Array.from(new Uint8Array(buffer)).map(b => b.toString(16).padStart(2, '0')).join('');
     }
     uploadForm.addEventListener('submit', async function (event) {
-        // End-to-end encryption: the file is encrypted in this browser with a
-        // passphrase-derived key; only ciphertext is sent to the server.
+        // Upload uses XHR for progress. End-to-end encryption is optional and
+        // only runs when the user explicitly chooses it.
         event.preventDefault();
         const bar = document.getElementById('upload-progress');
         const fill = document.getElementById('upload-progress-fill');
         const status = document.getElementById('upload-status');
         const fileInput = document.getElementById('file-input');
+        const encrypt = document.getElementById('encrypt-upload');
         if (!fileInput.files.length) return;
-        if (!window.crypto || !crypto.subtle) {
-            status.textContent = 'WebCrypto unavailable (needs HTTPS or localhost). Upload cancelled.';
-            return;
-        }
-        const masterB64 = localStorage.getItem('drive_master_key');
-        if (!masterB64) {
-            status.textContent = 'Encryption is locked — unlock it above first.';
-            document.getElementById('enc-card').hidden = false;
-            return;
-        }
+
+        const submitBtn = uploadForm.querySelector('button[type="submit"]');
         bar.hidden = false;
         fill.style.width = '0%';
-        status.textContent = 'Encrypting in your browser…';
-        const submitBtn = uploadForm.querySelector('button[type="submit"]');
         submitBtn.disabled = true;
-        submitBtn.textContent = 'Uploading…';
+        submitBtn.textContent = 'Uploading...';
+
         const file = fileInput.files[0];
-        const plain = await file.arrayBuffer();
-        const osha = bytesToHex(await crypto.subtle.digest('SHA-256', plain));
-        const masterKey = await crypto.subtle.importKey('raw', b64ToBytes(masterB64), 'AES-GCM', false, ['encrypt']);
-        const fileKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
-        const nonce = crypto.getRandomValues(new Uint8Array(12));
-        const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, fileKey, plain);
-        const fileKeyRaw = await crypto.subtle.exportKey('raw', fileKey);
-        const wrapNonce = crypto.getRandomValues(new Uint8Array(12));
-        const wrapped = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: wrapNonce }, masterKey, fileKeyRaw);
-        const meta = { e2e: 2, wrap_nonce: bytesToB64(wrapNonce), wrapped_key: bytesToB64(wrapped), nonce: bytesToB64(nonce), osha: osha };
         const fd = new FormData();
         fd.append('csrfmiddlewaretoken', uploadForm.querySelector('[name=csrfmiddlewaretoken]').value);
         fd.append('folder', uploadForm.querySelector('[name=folder]').value || '');
-        fd.append('client_enc_meta', JSON.stringify(meta));
-        fd.append('file', new Blob([cipher], { type: 'application/octet-stream' }), file.name);
+
+        try {
+            if (encrypt && encrypt.checked) {
+                if (!window.crypto || !crypto.subtle) {
+                    throw new Error('WebCrypto unavailable (needs HTTPS or localhost).');
+                }
+                const masterB64 = localStorage.getItem('drive_master_key');
+                if (!masterB64) {
+                    document.getElementById('enc-card').hidden = false;
+                    throw new Error('Encryption is locked - unlock it above first, or uncheck encryption.');
+                }
+                status.textContent = 'Encrypting in your browser...';
+                const plain = await file.arrayBuffer();
+                const osha = bytesToHex(await crypto.subtle.digest('SHA-256', plain));
+                const masterKey = await crypto.subtle.importKey('raw', b64ToBytes(masterB64), 'AES-GCM', false, ['encrypt']);
+                const fileKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
+                const nonce = crypto.getRandomValues(new Uint8Array(12));
+                const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, fileKey, plain);
+                const fileKeyRaw = await crypto.subtle.exportKey('raw', fileKey);
+                const wrapNonce = crypto.getRandomValues(new Uint8Array(12));
+                const wrapped = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: wrapNonce }, masterKey, fileKeyRaw);
+                const meta = { e2e: 2, wrap_nonce: bytesToB64(wrapNonce), wrapped_key: bytesToB64(wrapped), nonce: bytesToB64(nonce), osha: osha };
+                fd.append('client_enc_meta', JSON.stringify(meta));
+                fd.append('file', new Blob([cipher], { type: 'application/octet-stream' }), file.name);
+                status.textContent = 'Uploading encrypted file...';
+            } else {
+                fd.append('file', file, file.name);
+                status.textContent = 'Uploading file...';
+            }
+        } catch (err) {
+            status.textContent = err && err.message ? err.message : 'Upload failed. Please retry.';
+            submitBtn.disabled = false;
+            submitBtn.textContent = 'Upload';
+            bar.hidden = true;
+            bar.classList.remove('indeterminate');
+            return;
+        }
+
         const xhr = new XMLHttpRequest();
-        status.textContent = 'Uploading encrypted file…';
         xhr.upload.addEventListener('progress', function (e) {
             if (e.lengthComputable) {
                 fill.style.width = Math.round((e.loaded * 100) / e.total) + '%';
@@ -450,16 +473,18 @@
         xhr.upload.addEventListener('load', function () {
             // Browser->server done; now waiting for Telegram processing.
             bar.classList.add('indeterminate');
-            status.innerHTML = '<span class="spinner"></span>Uploading to Telegram — please wait…';
+            status.innerHTML = '<span class="spinner"></span>Uploading to Telegram - please wait...';
         });
         xhr.addEventListener('load', function () {
-            status.textContent = 'Processing in Telegram…';
+            status.textContent = 'Processing in Telegram...';
             window.location.reload();
         });
         xhr.addEventListener('error', function () {
             status.textContent = 'Upload failed. Please retry.';
             submitBtn.disabled = false;
             submitBtn.textContent = 'Upload';
+            bar.hidden = true;
+            bar.classList.remove('indeterminate');
         });
         xhr.open('POST', uploadForm.action);
         xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
@@ -467,3 +492,4 @@
     });
 </script>
 {% endblock %}
+

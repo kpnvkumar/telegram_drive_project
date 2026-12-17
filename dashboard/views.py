@@ -470,26 +470,33 @@ def file_meta_view(request, message_id):
                 messages.success(request, "Restored.")
                 return redirect("files:list")
         elif action == "share_create":
-            # Share links always expire within 24 hours.
             try:
-                hours = int(request.POST.get("hours") or 24)
-            except ValueError:
-                hours = 24
-            hours = max(1, min(hours, 24))
-            now = time.time()
-            share = {
-                "token": secrets.token_urlsafe(24),
-                "created_at": now,
-                "expires_at": now + hours * 3600,
-                "pw_hash": None, "pw_salt": None, "pw_iters": 600_000,
-            }
-            password = request.POST.get("password") or ""
-            if password:
-                salt = secrets.token_bytes(16)
-                share["pw_salt"] = salt.hex()
-                share["pw_hash"] = _hash_secret(password, salt, share["pw_iters"])
-            if update_file_meta(storage, message_id, share=share):
-                messages.success(request, "Share link created.")
+                target_entry = find_entry(storage, message_id)
+            except Exception:
+                target_entry = None
+            if target_entry and (target_entry.get("enc") or {}).get("e2e"):
+                messages.error(request, "End-to-end encrypted files can't be shared by link. Download and share a copy if needed.")
+            else:
+                # Share links always expire within 24 hours.
+                try:
+                    hours = int(request.POST.get("hours") or 24)
+                except ValueError:
+                    hours = 24
+                hours = max(1, min(hours, 24))
+                now = time.time()
+                share = {
+                    "token": secrets.token_urlsafe(24),
+                    "created_at": now,
+                    "expires_at": now + hours * 3600,
+                    "pw_hash": None, "pw_salt": None, "pw_iters": 600_000,
+                }
+                password = request.POST.get("password") or ""
+                if password:
+                    salt = secrets.token_bytes(16)
+                    share["pw_salt"] = salt.hex()
+                    share["pw_hash"] = _hash_secret(password, salt, share["pw_iters"])
+                if update_file_meta(storage, message_id, share=share):
+                    messages.success(request, "Share link created.")
         elif action == "share_revoke":
             if update_file_meta(storage, message_id, share=None):
                 messages.success(request, "Share link revoked.")
@@ -760,6 +767,16 @@ def shared_file_view(request, token):
     if gate is not None:
         return gate
     owner, storage, entry = found
+    if (entry.get("enc") or {}).get("e2e"):
+        return render(request, "preview_file.html", {
+            "preview": {
+                "type": "error",
+                "name": entry.get("name") or "file",
+                "message": "This file is end-to-end encrypted and can't be opened from a share link.",
+            },
+            "message_id": entry["id"],
+            "shared_token": token,
+        })
     password = request.session.get(f"share_pw_{token}") or None
     try:
         data = get_file_preview(storage, entry["id"], password=password)
@@ -786,6 +803,8 @@ def shared_download_view(request, token):
     if gate is not None:
         return gate
     owner, storage, entry = found
+    if (entry.get("enc") or {}).get("e2e"):
+        raise Http404("End-to-end encrypted files can't be downloaded from a share link.")
     temp = tempfile.TemporaryFile()
     try:
         try:
