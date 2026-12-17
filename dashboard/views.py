@@ -375,6 +375,16 @@ def preview_view(request, message_id):
             "heading": "Encrypted file", "error": "Invalid file password.",
             "message_id": message_id,
         })
+    except (TimeoutError, OSError) as exc:
+        logger.warning("Preview timed out for message %s: %s", message_id, exc)
+        return render(request, "preview_file.html", {
+            "preview": {
+                "type": "error",
+                "name": (entry or {}).get("name") or "file",
+                "message": "Preview is taking too long on the server. Please use Download instead.",
+            },
+            "message_id": message_id,
+        })
     if not data:
         raise Http404("File not found or preview not available.")
     if data["type"] == "password_required":

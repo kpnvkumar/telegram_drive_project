@@ -75,9 +75,26 @@ def _ensure_loop():
     return _loop
 
 
-def _run(coro, timeout=180):
+def _reset_client():
+    """Drop the cached Telegram client so a stuck connection can recover."""
+    global _client
+    client = _client
+    _client = None
+    if client is not None:
+        try:
+            asyncio.run_coroutine_threadsafe(client.disconnect(), _ensure_loop())
+        except Exception:
+            pass
+
+
+def _run(coro, timeout=60):
     future = asyncio.run_coroutine_threadsafe(coro, _ensure_loop())
-    return future.result(timeout=timeout)
+    try:
+        return future.result(timeout=timeout)
+    except Exception:
+        future.cancel()
+        _reset_client()
+        raise
 
 
 def _make_client():
