@@ -143,7 +143,7 @@ USE_TZ = True
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/6.0/howto/static-files/
 
-STATIC_URL = 'static/'
+STATIC_URL = '/static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 
 # Behind Render's TLS-terminating proxy.
@@ -153,7 +153,8 @@ if os.getenv('RENDER'):
 # Serve collected static files via WhiteNoise when available (production).
 import importlib.util as _importlib_util
 if _importlib_util.find_spec('whitenoise'):
-    MIDDLEWARE.append('whitenoise.middleware.WhiteNoiseMiddleware')
+    # Must be directly after SecurityMiddleware.
+    MIDDLEWARE.insert(1, 'whitenoise.middleware.WhiteNoiseMiddleware')
 
 # Email configuration
 # EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'  # For development
