@@ -86,7 +86,7 @@
         {% else %}
             <span class="file-kind">FILE</span>
         {% endif %}
-        <span class="file-name" title="{{ file.name }}">{{ file.name }}{% if file.starred %} â˜…{% endif %}{% if file.encrypted %} ðŸ”’{% endif %}</span>
+        <span class="file-name" title="{{ file.name }}">{{ file.name }}{% if file.starred %} â˜…{% endif %}{% if file.encrypted and not file.enc.system %} ðŸ”’{% endif %}</span>
         <span class="file-meta numeric">{{ file.size|filesizeformat }} Â· {{ file.date|date:"Y-m-d" }}{% if file.folder %} Â· {{ file.folder }}{% endif %}</span>
         <span class="actions">
             {% if trash_mode %}
@@ -130,7 +130,7 @@
                 {% for file in files %}
                 <tr data-file-name="{{ file.name|lower }}">
                     <td><input type="checkbox" class="bulk-check" value="{{ file.id }}" aria-label="Select {{ file.name }}"></td>
-                    <td class="file-name">{{ file.name }}{% if file.starred %} â˜…{% endif %}{% if file.folder %} <span class="folder-tag">{{ file.folder }}</span>{% endif %}{% if file.encrypted %} ðŸ”’{% endif %}</td>
+                    <td class="file-name">{{ file.name }}{% if file.starred %} â˜…{% endif %}{% if file.folder %} <span class="folder-tag">{{ file.folder }}</span>{% endif %}{% if file.encrypted and not file.enc.system %} ðŸ”’{% endif %}</td>
                     <td class="numeric">{{ file.size|filesizeformat }}</td>
                     <td class="numeric muted">{{ file.date|date:"Y-m-d H:i" }}</td>
                     <td>

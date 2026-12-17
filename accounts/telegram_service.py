@@ -319,7 +319,7 @@ def _entry_mode(entry):
     return "server" if enc else "plain"
 
 
-def upload_file(locator, uploaded_file, file_name, folder="", encrypt_password=None, client_enc=None):
+def upload_file(locator, uploaded_file, file_name, folder="", encrypt_password=None, client_enc=None, system_encryption=False):
     """Upload buffered parts to Telegram.
 
     Modes: plain, server-side encrypted (encrypt_password), or client-side
@@ -355,6 +355,8 @@ def upload_file(locator, uploaded_file, file_name, folder="", encrypt_password=N
                 _release_buffer(b)
             buffers.clear()
             cipher, enc_meta = _encrypt_data(plain, encrypt_password)
+            if system_encryption:
+                enc_meta["system"] = True
             del plain
             stored_size = len(cipher)
             buffers = _split_into_buffers(cipher)
@@ -715,14 +717,19 @@ def update_file_meta(locator, anchor_id, **changes):
     return manifest_id
 
 
-def lock_file(locator, anchor_id, password):
-    """Convert an unencrypted file to a password-encrypted one (server-side)."""
+def lock_file(locator, anchor_id, password, internal_key=None):
+    """Convert a file to a user-password-encrypted one (server-side)."""
     entry = find_entry(locator, anchor_id)
-    if not entry or entry.get("encrypted"):
+    enc = (entry or {}).get("enc") or {}
+    if not entry:
+        return None
+    # Already user-password locked or E2E.
+    if entry.get("encrypted") and not enc.get("system"):
         return None
     buffer = io.BytesIO()
     try:
-        name = download_file(locator, anchor_id, buffer)
+        current_pw = internal_key if enc.get("system") else None
+        name = download_file(locator, anchor_id, buffer, password=current_pw)
         if not name:
             return None
         data = buffer.getvalue()
@@ -736,10 +743,11 @@ def lock_file(locator, anchor_id, password):
     return new_id
 
 
-def unlock_file(locator, anchor_id, password):
-    """Convert a server-side password-encrypted file back to plain storage."""
+def unlock_file(locator, anchor_id, password, internal_key=None):
+    """Convert a user-password-locked file back to transparent system encryption."""
     entry = find_entry(locator, anchor_id)
-    if not entry or not entry.get("encrypted") or (entry.get("enc") or {}).get("e2e"):
+    enc = (entry or {}).get("enc") or {}
+    if not entry or not entry.get("encrypted") or enc.get("e2e") or enc.get("system"):
         return None
     buffer = io.BytesIO()
     try:
@@ -749,8 +757,11 @@ def unlock_file(locator, anchor_id, password):
         data = buffer.getvalue()
     finally:
         _release_buffer(buffer)
-    new_id = upload_file(locator, SimpleUploadedFile(name, data), name,
-                         folder=entry.get("folder") or "")
+    upload_kwargs = {"folder": entry.get("folder") or ""}
+    if internal_key:
+        upload_kwargs["encrypt_password"] = internal_key
+        upload_kwargs["system_encryption"] = True
+    new_id = upload_file(locator, SimpleUploadedFile(name, data), name, **upload_kwargs)
     if entry.get("starred"):
         update_file_meta(locator, new_id, starred=True)
     delete_file(locator, anchor_id)

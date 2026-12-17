@@ -36,6 +36,17 @@ def _storage_for_user(user, create=False):
     return storage
 
 
+def _storage_key(user):
+    """Internal per-user key for transparent at-rest encryption (not a user password)."""
+    key = (user or {}).get("storage_key")
+    if key:
+        return key
+    key = secrets.token_hex(32)
+    users_collection.update_one({"email": user["email"]}, {"$set": {"storage_key": key}})
+    user["storage_key"] = key
+    return key
+
+
 def _entries(storage):
     try:
         return list_files(storage)
@@ -165,8 +176,16 @@ def upload_view(request):
         if _quota_exceeded(storage, uploaded.size):
             messages.error(request, "Storage quota exceeded. Delete some files or contact the administrator.")
             return redirect("files:list")
-        upload_file(storage, uploaded, uploaded.name, folder=folder,
-                    encrypt_password=encrypt_password, client_enc=client_enc)
+        if client_enc:
+            # Optional end-to-end encryption chosen by the user in the browser.
+            upload_file(storage, uploaded, uploaded.name, folder=folder, client_enc=client_enc)
+        elif encrypt_password:
+            # Explicit user-chosen password lock.
+            upload_file(storage, uploaded, uploaded.name, folder=folder, encrypt_password=encrypt_password)
+        else:
+            # Default: transparent at-rest encryption (no password prompt for owner).
+            upload_file(storage, uploaded, uploaded.name, folder=folder,
+                        encrypt_password=_storage_key(user), system_encryption=True)
         messages.success(request, "File uploaded.")
         return redirect("files:list")
     except TelegramSetupRequired:
@@ -205,9 +224,12 @@ def download_view(request, message_id):
         entry = find_entry(storage, message_id)
     except Exception:
         entry = None
+    enc = (entry or {}).get("enc") or {}
     encrypted = bool(entry and entry.get("encrypted"))
-    e2e_meta = (entry or {}).get("enc") or {}
-    is_e2e = bool(e2e_meta.get("e2e"))
+    e2e_meta = enc
+    is_e2e = bool(enc.get("e2e"))
+    is_system = bool(enc.get("system"))
+    user_locked = bool(encrypted and not is_e2e and not is_system)
 
     error = None
     if request.method == "POST":
@@ -221,12 +243,14 @@ def download_view(request, message_id):
               and request.session.get("otp_message_id") == message_id):
             if validate_otp(request, request.POST.get("otp", "")):
                 clear_otp_session(request)
-                # Server-side encrypted (legacy) files: serve the file in this
-                # same request using the posted password, without storing the
-                # password anywhere (not even the session).
+                # Server-side encrypted files: decrypt in this request.
+                # System-encrypted files use the internal key transparently;
+                # only user-locked files require a password.
                 if encrypted and not is_e2e:
-                    return _verified_download(request, storage, message_id,
-                                              request.POST.get("password") or None)
+                    pw = request.POST.get("password") or None
+                    if is_system:
+                        pw = _storage_key(user)
+                    return _verified_download(request, storage, message_id, pw, user_locked=user_locked)
                 # One-time flag lets the download endpoint serve the file;
                 # the interstitial page then returns the user to the dashboard.
                 # E2E passphrases never reach the server (browser sessionStorage).
@@ -242,14 +266,14 @@ def download_view(request, message_id):
         else:
             error = "Request a verification code for this file first."
     return render(request, "download_otp.html", {
-        "message_id": message_id, "error": error, "encrypted": encrypted, "e2e": is_e2e,
+        "message_id": message_id, "error": error, "encrypted": user_locked, "e2e": is_e2e,
         "code_sent": request.session.get("otp_purpose") == "download"
         and request.session.get("otp_email") == email
         and request.session.get("otp_message_id") == message_id,
     })
 
 
-def _verified_download(request, storage, message_id, password):
+def _verified_download(request, storage, message_id, password, user_locked=True):
     """Serve a server-side-encrypted file in the verify request itself.
 
     The password is used once and never stored (not in the session either).
@@ -263,7 +287,7 @@ def _verified_download(request, storage, message_id, password):
             temp.close()
             return render(request, "download_otp.html", {
                 "message_id": message_id, "error": "Invalid file password.",
-                "encrypted": True, "e2e": False, "code_sent": False,
+                "encrypted": bool(user_locked), "e2e": False, "code_sent": False,
             })
         if not name:
             raise Http404("Download failed")
@@ -298,11 +322,13 @@ def download_file_view(request, message_id):
                 entry = find_entry(storage, message_id)
             except Exception:
                 entry = None
-            is_e2e = bool(entry and (entry.get("enc") or {}).get("e2e"))
+            enc = (entry or {}).get("enc") or {}
+            is_e2e = bool(enc.get("e2e"))
+            is_system = bool(enc.get("system"))
             # E2E files are served as ciphertext; the browser decrypts them.
-            # Server-encrypted files never reach this endpoint (served directly
-            # at verify time), so no password is stored or needed here.
-            name = download_file(storage, int(message_id), temp, password=None, raw=is_e2e)
+            # System-encrypted files are decrypted transparently for the owner.
+            pw = _storage_key(user) if is_system else None
+            name = download_file(storage, int(message_id), temp, password=pw, raw=is_e2e)
         except BadFilePassword:
             temp.close()
             messages.error(request, "Invalid file password.")
@@ -357,16 +383,20 @@ def preview_view(request, message_id):
         entry = find_entry(_storage_for_user(user), message_id)
     except Exception:
         entry = None
-    if entry and (entry.get("enc") or {}).get("e2e"):
+    enc = (entry or {}).get("enc") or {}
+    if entry and enc.get("e2e"):
         return render(request, "e2e_preview.html", {
             "file_name": entry.get("name") or "file",
             "mime_type": entry.get("mime_type") or "application/octet-stream",
-            "enc_meta_json": json.dumps(entry.get("enc") or {}),
+            "enc_meta_json": json.dumps(enc),
             "raw_url": reverse("files:raw", args=[message_id]),
             "message_id": message_id,
         })
     # The password is used for this request only and never stored.
     post_password = (request.POST.get("password") or None) if request.method == "POST" else None
+    # System-encrypted files are decrypted transparently for the owner.
+    if enc.get("system") and not post_password:
+        post_password = _storage_key(user)
     # get_file_preview already verifies the message exists in this user's channel.
     try:
         data = get_file_preview(_storage_for_user(user), message_id, password=post_password)
@@ -504,14 +534,14 @@ def file_meta_view(request, message_id):
             password = request.POST.get("password") or ""
             if not password:
                 messages.error(request, "Enter a password to lock the file.")
-            elif lock_file(storage, message_id, password):
+            elif lock_file(storage, message_id, password, internal_key=_storage_key(user)):
                 messages.success(request, "File locked.")
             else:
-                messages.error(request, "Only unencrypted files can be locked.")
+                messages.error(request, "This file cannot be locked.")
         elif action == "unlock":
             password = request.POST.get("password") or ""
             try:
-                if unlock_file(storage, message_id, password):
+                if unlock_file(storage, message_id, password, internal_key=_storage_key(user)):
                     messages.success(request, "File unlocked.")
                 else:
                     messages.error(request, "This file cannot be unlocked here.")
@@ -619,12 +649,18 @@ def bulk_download_view(request):
                     continue
                 buffer = io.BytesIO()
                 try:
-                    name = download_file(storage, message_id, buffer)
+                    try:
+                        entry = find_entry(storage, message_id)
+                    except Exception:
+                        entry = None
+                    enc = (entry or {}).get("enc") or {}
+                    pw = _storage_key(user) if enc.get("system") else None
+                    name = download_file(storage, message_id, buffer, password=pw)
                     if name:
                         archive.writestr(name, buffer.getvalue())
                         added += 1
                 except BadFilePassword:
-                    messages.warning(request, "Encrypted files were skipped in the ZIP download.")
+                    messages.warning(request, "Password-locked files were skipped in the ZIP download.")
                 finally:
                     buffer.seek(0)
                     buffer.truncate(0)
@@ -767,7 +803,8 @@ def shared_file_view(request, token):
     if gate is not None:
         return gate
     owner, storage, entry = found
-    if (entry.get("enc") or {}).get("e2e"):
+    enc = (entry.get("enc") or {})
+    if enc.get("e2e"):
         return render(request, "preview_file.html", {
             "preview": {
                 "type": "error",
@@ -778,6 +815,8 @@ def shared_file_view(request, token):
             "shared_token": token,
         })
     password = request.session.get(f"share_pw_{token}") or None
+    if enc.get("system") and not password:
+        password = _storage_key(owner)
     try:
         data = get_file_preview(storage, entry["id"], password=password)
     except BadFilePassword:
@@ -803,13 +842,16 @@ def shared_download_view(request, token):
     if gate is not None:
         return gate
     owner, storage, entry = found
-    if (entry.get("enc") or {}).get("e2e"):
+    enc = (entry.get("enc") or {})
+    if enc.get("e2e"):
         raise Http404("End-to-end encrypted files can't be downloaded from a share link.")
     temp = tempfile.TemporaryFile()
     try:
         try:
-            name = download_file(storage, entry["id"], temp,
-                                 password=request.session.get(f"share_pw_{token}") or None)
+            pw = request.session.get(f"share_pw_{token}") or None
+            if enc.get("system") and not pw:
+                pw = _storage_key(owner)
+            name = download_file(storage, entry["id"], temp, password=pw)
         except BadFilePassword:
             temp.close()
             return render(request, "password_prompt.html", {
