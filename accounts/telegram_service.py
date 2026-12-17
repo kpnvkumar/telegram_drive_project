@@ -357,6 +357,8 @@ def upload_file(locator, uploaded_file, file_name, folder="", encrypt_password=N
             cipher, enc_meta = _encrypt_data(plain, encrypt_password)
             if system_encryption:
                 enc_meta["system"] = True
+            else:
+                enc_meta.pop("system", None)
             del plain
             stored_size = len(cipher)
             buffers = _split_into_buffers(cipher)
@@ -735,6 +737,7 @@ def lock_file(locator, anchor_id, password, internal_key=None):
         data = buffer.getvalue()
     finally:
         _release_buffer(buffer)
+    # User-chosen password lock must never be marked as system encryption.
     new_id = upload_file(locator, SimpleUploadedFile(name, data), name,
                          folder=entry.get("folder") or "", encrypt_password=password,
                          system_encryption=False)
