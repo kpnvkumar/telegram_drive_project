@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import hmac
 import io
 import json
 import logging
@@ -38,9 +39,8 @@ def _storage_for_user(user, create=False):
 
 def _storage_key(user):
     """Internal per-user key for transparent at-rest encryption (not a user password)."""
-    import hashlib, hmac
     secret = (getattr(settings, "DJANGO_SECRET_KEY", "") or "telegram-drive").encode()
-    msg = f"{(user or {}).get('id','')}:{(user or {}).get('email','')}:storage-key".encode()
+    msg = f"{(user or {}).get('id', '')}:{(user or {}).get('email', '')}:storage-key".encode()
     return hmac.new(secret, msg, hashlib.sha256).hexdigest()
 
 
