@@ -313,10 +313,14 @@ async def _upload_parts(locator, buffers, file_name, total_size, original_sha, f
 
 
 def _entry_mode(entry):
-    enc = entry.get("enc")
-    if enc and enc.get("e2e"):
+    enc = entry.get("enc") or {}
+    if enc.get("e2e"):
         return "e2e"
-    return "server" if enc else "plain"
+    if enc.get("system"):
+        return "system"
+    if enc:
+        return "password"
+    return "plain"
 
 
 def upload_file(locator, uploaded_file, file_name, folder="", encrypt_password=None, client_enc=None, system_encryption=False):
